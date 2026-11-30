@@ -4,3 +4,4 @@ cache/
 sparcCache/
 __pycache__/
 *.pyc
+sparcAnalysis/
