@@ -21,14 +21,14 @@ from sparc_analyzer import SPARCAnalyser
 
 ROOT = Path(__file__).resolve().parent.parent
 # DATA_DIR = ROOT / "data"/ CHIP/"injection"
-CHIP = 'sparc13'
+CHIP = 'sparc7'
 DATA_DIR = ROOT / "../Stephan/data" / CHIP / "injection"
-lower_limit, upper_limit = 200, 150000 
-SPARCAnalyser.masked_pixels = [] #[(26, 2)] for sparc 7
+lower_limit, upper_limit = 80, 15000 #200, 150000 #
+SPARCAnalyser.masked_pixels = [(26, 2), (18, 6), (4, 3)] #for sparc 7
 print(f"Masking pixels {SPARCAnalyser.masked_pixels}")
 
 # ----For showing a few gausuian--------
-HIGHLIGHTED_PIXELS = {(17, 20): "#e0479e", (0, 25): "#ffc000", (13, 18):"#93C47D"}  # (col, row): color
+HIGHLIGHTED_PIXELS = {(17, 20): "#e0479e", (1, 1): "#ffc000", (13, 18):"#93C47D"}  # (col, row): color
 EXAMPLE_VHS = [60, 70, 80, 90, 100]  # [mV] The Vh points of the example fits
 # ----For showing a few gausuian--------
 
@@ -52,7 +52,7 @@ def fit_pixel(file, ax=None):
     analyser = SPARCAnalyser(file)
     analyser.do_output = False
     analyser.config.add("double_pulsing_limit", lower_limit)
-    analyser.config.add("tot_upper_limit", upper_limit) #Sparc7 (use 50000 for sparc6)
+    analyser.config.add("tot_upper_limit", upper_limit)
     analyser.analyze()
     tots = analyser.hits["tot"].to_numpy() * 1e-3
 
@@ -61,7 +61,7 @@ def fit_pixel(file, ax=None):
     if tots.size < 20:
         # if tots.size != 0:
             # print(f"-------------Too few ToTs ({tots.size}): Vh={vh}, pixel ({col}, {row})---------------")
-        return vh, col, row, np.nan, np.nan, np.nan
+        return vh, col, row, np.nan, np.nan, np.nan, np.nan
 
     min_tot, max_tot, mean_tot, sigma_tot = np.min(tots), np.max(tots), np.median(tots), tots.std()
     tot_counts, tot_edges = np.histogram(tots, bins='auto')
@@ -70,31 +70,32 @@ def fit_pixel(file, ax=None):
 
     if tot_counts.sum() < 50:
         # print(f"-------------Too few counts to fit first Gaussian: Vh={vh}, pixel={col}, {row}-----------------")
-        return vh, col, row, np.nan, np.nan, np.nan
+        return vh, col, row, np.nan, np.nan, np.nan, np.nan
     try:
         (amplitude, mean, sigma), _ = curve_fit(gaussian, tot_centers, tot_counts, p0=(tot_counts.max(), mean_tot, sigma_tot), bounds=([0, gap[0], 0], [np.inf, gap[1], gap[1]-gap[0]]))
     except RuntimeError: 
-        print(f"-------------Rejected by the first Gaussian: Vh={vh}, pixel ({col}, {row})---------------------")
-        return vh, col, row, np.nan, np.nan, np.nan
+        # print(f"-------------Rejected by the first Gaussian: Vh={vh}, pixel ({col}, {row})---------------------")
+        return vh, col, row, np.nan, np.nan, np.nan, np.nan
 
     #--Second fit----
     gap = (max(mean - 3 * abs(sigma), 0., min_tot), min(mean + 3 * abs(sigma), max_tot))
     remaining_tot = tots[(tots > gap[0]) & (tots < gap[1])]
     counts, edges = np.histogram(remaining_tot, bins='auto', range=gap)
     centers = (edges[:-1] + edges[1:]) / 2
+    err = np.sqrt(np.maximum(counts, 1))
 
     if counts.sum() < 50:
         # print(f"-------------Too few counts to fit second Gaussian: Vh={vh}, pixel ({col}, {row})---------------------")
-        return vh, col, row, np.nan, np.nan, np.nan
+        return vh, col, row, np.nan, np.nan, np.nan, np.nan
     try:
-        (amplitude, mean, sigma), covariance = curve_fit(gaussian, centers, counts, p0=(counts.max(), mean, abs(sigma)), bounds=([0, gap[0], 0], [np.inf, gap[1], gap[1]-gap[0]]))
+        (amplitude, mean, sigma), covariance = curve_fit(gaussian, centers, counts, p0=(counts.max(), mean, abs(sigma)), bounds=([0, gap[0], 0], [np.inf, gap[1], gap[1]-gap[0]]), sigma=err, absolute_sigma=True)
     except RuntimeError:  
-        print(f"-------------Rejected by the second Gaussian: Vh={vh}, pixel ({col}, {row})---------------------")
-        return vh, col, row, np.nan, np.nan, np.nan
+        # print(f"-------------Rejected by the second Gaussian: Vh={vh}, pixel ({col}, {row})---------------------")
+        return vh, col, row, np.nan, np.nan, np.nan, np.nan
 
     if mean-sigma < np.min(edges):
-            print(f"Removing fit: Vh={vh}, pixel ({col}, {row}) since mean is too close to edge")
-            return vh, col, row, np.nan, np.nan, np.nan
+            # print(f"Removing fit: Vh={vh}, pixel ({col}, {row}) since mean is too close to edge")
+            return vh, col, row, np.nan, np.nan, np.nan, np.nan
 
     if ax is not None:
         # Draw the histogram that was fitted, with the fit on top
@@ -103,7 +104,13 @@ def fit_pixel(file, ax=None):
         ax.plot(fit_x, gaussian(fit_x, amplitude, mean, sigma), color="black", lw=1.5, label=f"{mean:.2f} ± {abs(sigma):.2f} µs")
         ax.legend(fontsize=9)
 
-    return vh, col, row, mean, abs(sigma), np.sqrt(covariance[1, 1])
+    #------------Gaussian reduced chi--------------
+    # Reduced chi2 of the second (last) Gaussian fit, with the same errors as the fit used: sqrt(N), 3 free parameters
+    gaussian_dof = len(counts) - 3
+    gaussian_reduced_chi2 = np.sum(((counts - gaussian(centers, amplitude, mean, sigma)) / err) ** 2) / gaussian_dof if gaussian_dof > 0 else np.nan
+    #------------Gaussian reduced chi--------------
+
+    return vh, col, row, mean, abs(sigma), np.sqrt(covariance[1, 1]), gaussian_reduced_chi2
 
 
 
@@ -149,13 +156,10 @@ def fit_all_pixels(vhs, means, mean_errors):
 
 #Calls all the above functions, in order to fit the ToT vs Vh
 def calibrate():
-    """Fits every raw file in DATA_DIR and the ToT vs Vh of every pixel. Returns a dict with
-    vhs [mV], the Gaussian means, sigmas and mean_errors [µs] indexed [vh, col, row],
-    and the curved_fit slopes [µs/mV], intercepts [µs], cs [µs*mV], thresholds [mV] and reduced_chi_squareds indexed [col, row]"""
     files = sorted(DATA_DIR.glob("*.raw"))
     with ProcessPoolExecutor() as pool:
         results = list(tqdm(pool.map(fit_pixel, files, chunksize=16), total=len(files), colour="#e0479e"))
-    vh, col, row, mean, sigma, mean_error = np.array(results).T
+    vh, col, row, mean, sigma, mean_error, gaussian_reduced_chi2 = np.array(results).T
 
     vhs = np.unique(vh)
     means = np.full((len(vhs), SPARCAnalyser.NCOLS, SPARCAnalyser.NROWS), np.nan)  # [vh, col, row]
@@ -167,16 +171,20 @@ def calibrate():
     mean_errors = np.full_like(means, np.nan)  # [vh, col, row]
     mean_errors[np.searchsorted(vhs, vh), col.astype(int), row.astype(int)] = mean_error
 
-    
+    #------------Gaussian reduced chi--------------
+    gaussian_reduced_chi_squareds = np.full_like(means, np.nan)  # [vh, col, row]
+    gaussian_reduced_chi_squareds[np.searchsorted(vhs, vh), col.astype(int), row.astype(int)] = gaussian_reduced_chi2
+    #------------Gaussian reduced chi--------------
+
     # Fit the mean ToT vs Vh of every pixel with curved_fit, so that tot_to_vh can use it
     slopes, intercepts, cs, thresholds, reduced_chi_squareds = fit_all_pixels(vhs, means, mean_errors)
-    # print(f"Fitted {np.count_nonzero(np.isfinite(slopes))} pixels, median reduced chi2 = {np.nanmedian(reduced_chi_squareds):.2f}")
-    # print(f"Fitted {np.count_nonzero(np.isfinite(slopes))} pixels, mean reduced chi2 = {np.nanmean(reduced_chi_squareds):.2f}")
-
     return {"vhs": vhs, "means": means, "sigmas": sigmas, "mean_errors": mean_errors,
             "slopes": slopes, "intercepts": intercepts, "cs": cs, "thresholds": thresholds,
-            "reduced_chi_squareds": reduced_chi_squareds}
-
+            "reduced_chi_squareds": reduced_chi_squareds,
+            #------------Gaussian reduced chi--------------
+            "gaussian_reduced_chi_squareds": gaussian_reduced_chi_squareds,
+            #------------Gaussian reduced chi--------------
+            }
 
 
 
@@ -193,15 +201,15 @@ def load_calibration(recompute=False):
     calibration = calibrate()
     CALIBRATION_CACHE.parent.mkdir(parents=True, exist_ok=True)
     np.savez(CALIBRATION_CACHE, **calibration)
-    print(f"Saved the ToT vs Vh calibration to {CALIBRATION_CACHE}")
+    # print(f"Saved the ToT vs Vh calibration to {CALIBRATION_CACHE}")
     return calibration
 
 
 #Inverts curved_fit: gives the Vh that a fit with parameters a_bar, b, c_bar, Q_thr (= a, b, c, threshold) maps to a ToT
-def tot_to_charge(tot_ns, a, b, c, Vh):
-    s = a * Vh + b
+def tot_to_charge(tot_ns, a, b, c, thr):
+    s = a * thr + b
     u = s**2 + a * c - s * tot_ns
-    charge = Vh + (2 * c * tot_ns) / (np.sqrt(4 * a * s * c * tot_ns + u**2) + u)
+    charge = thr + (2 * c * tot_ns) / (np.sqrt(4 * a * s * c * tot_ns + u**2) + u)
     return charge
 
 
@@ -248,6 +256,7 @@ if __name__ == "__main__":
         fit_vhs = np.linspace(vhs[valid].min(), vhs[valid].max(), 300)
         plt.plot(fit_vhs, curved_fit(fit_vhs, *popt), "--", color=color, lw=1.5)
         print(f"Pixel ({pixel_col}, {pixel_row}): reduced chi2 = {calibration['reduced_chi_squareds'][pixel_col, pixel_row]:.2f}")
+        print(f"Pixel ({pixel_col}, {pixel_row}): "f"fitted threshold = {popt[3]:.2f} mV")
     plt.ylim(bottom=0)
     plt.grid(alpha=0.5)
     plt.xlabel("Vh [mV]")
@@ -258,6 +267,40 @@ if __name__ == "__main__":
 
     print("Mean reduced chi squared", np.nanmean(calibration['reduced_chi_squareds']))
     print("Mean reduced chi squared", np.nanmedian(calibration['reduced_chi_squareds']))
+
+    #------------Gaussian reduced chi--------------
+    # Reduced chi2 of the second Gaussian fit of every (Vh, pixel) ToT spectrum
+    if "gaussian_reduced_chi_squareds" not in calibration:
+        print("The cache has no Gaussian reduced chi2 yet, run load_calibration(recompute=True) once to add it")
+    else:
+        gaussian_chi2 = calibration["gaussian_reduced_chi_squareds"]
+        finite_chi2 = gaussian_chi2[np.isfinite(gaussian_chi2)]
+        print(f"Gaussian reduced chi2 ({finite_chi2.size} fits): mean = {finite_chi2.mean():.2f}, median = {np.median(finite_chi2):.2f}")
+        for (pixel_col, pixel_row) in HIGHLIGHTED_PIXELS:
+            print(f"Pixel ({pixel_col}, {pixel_row}): Gaussian reduced chi2 per Vh =", dict(zip(vhs.astype(int).tolist(), np.round(gaussian_chi2[:, pixel_col, pixel_row], 2).tolist())))
+
+        fig, (ax_hist, ax_vh) = plt.subplots(1, 2, figsize=(13, 5), constrained_layout=True)
+        upper = np.percentile(finite_chi2, 99)  # Cut the long tail so the bulk is visible
+        ax_hist.hist(finite_chi2, bins=100, range=(0, upper), color="#2a9df4", alpha=0.7)
+        ax_hist.axvline(1, color="black", ls="--", lw=1, label="χ²/ndf = 1")
+        ax_hist.axvline(np.median(finite_chi2), color="#e0479e", lw=1.5, label=f"Median = {np.median(finite_chi2):.2f}")
+        ax_hist.set_xlabel("Reduced χ² of the second Gaussian fit")
+        ax_hist.set_ylabel("Fits (Vh, pixel)")
+        ax_hist.set_title(f"{(finite_chi2 > upper).sum()} fits above {upper:.1f} not shown", fontsize=10)
+        ax_hist.legend()
+        ax_hist.grid(alpha=0.5)
+
+        # Median over all pixels at each Vh, to see if the fits get worse at some Vh
+        ax_vh.plot(vhs, np.nanmedian(gaussian_chi2, axis=(1, 2)), "o-", color="#2a9df4", label="Median of all pixels")
+        for (pixel_col, pixel_row), color in HIGHLIGHTED_PIXELS.items():
+            ax_vh.plot(vhs, gaussian_chi2[:, pixel_col, pixel_row], "o", color=color, label=f"Pixel ({pixel_col}, {pixel_row})")
+        ax_vh.axhline(1, color="black", ls="--", lw=1)
+        ax_vh.set_xlabel("Vh [mV]")
+        ax_vh.set_ylabel("Reduced χ² of the second Gaussian fit")
+        ax_vh.legend()
+        ax_vh.grid(alpha=0.5)
+        fig.suptitle(f"{CHIP} injection scan, Gaussian fit quality", fontsize=11)
+    #------------Gaussian reduced chi--------------
 
 
 

@@ -14,7 +14,7 @@ the noise.
 """
 
 #-----------Settings-----------
-DATA = ROOT / "data" / "sparc7" / "s_curve_fine"     
+DATA = ROOT / "data" / "sparc7" / "s_curve_fine"    
 OUTPUT_DIR = ROOT / "plots" / "sparc7" / "s_curve"  
 N_INJECTIONS = 1000  
 VH_MAX = 300      
@@ -164,6 +164,7 @@ def plot_noise_even_odd(noises, output_file, width=0.15):
         ax.hist(values/1000, edges, histtype="stepfilled", color=fill, alpha=0.3)
         ax.hist(values/1000, edges, histtype="step", color=outline, linewidth=1.5, label=f"{name} ({values.size} pixels)")
         lines.append(f"{name.split()[0]}: mean {np.mean(values):.2f} mV, std {np.std(values):.2f} mV")
+        print()
         print(f"Noise, {name.lower()}: {values.size} pixels, mean {np.mean(values):.2f} mV, "
               f"median {np.median(values):.2f} mV, std {np.std(values):.2f} mV")
     ax.text(0.97, 0.80, "\n".join(lines), transform=ax.transAxes, ha="right", va="top",
@@ -205,7 +206,8 @@ def main():
     else:
         print(f"S-curve fits: {ok.sum()} of {ok.size} pixels; threshold median {np.median(thresholds[ok]):.1f} mV "
               f"(16-84 %: {np.percentile(thresholds[ok], 16):.1f}-{np.percentile(thresholds[ok], 84):.1f} mV), "
-              f"noise median {np.median(noises[ok]):.1f} mV")
+              f"noise median {np.median(noises[ok]):.1f} mV \n")
+
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     title = f"S-curves, all pixels\n{DATA.parent.name}/{DATA.name}, Vcasb = {vcasb} mV, {N_INJECTIONS} injections per pixel"
@@ -214,8 +216,9 @@ def main():
     plot_map(thresholds, r"Threshold $\mu$ [mV]", OUTPUT_DIR / f"threshold_map_{tag}.png")
     plot_map(noises, r"Noise $\sigma$ [mV]", OUTPUT_DIR / f"noise_map_{tag}.png")
     plot_histograms(thresholds, noises, OUTPUT_DIR / f"threshold_noise_hist_{tag}.png")
-    plot_noise_even_odd(noises, OUTPUT_DIR / f"noise_hist_even_odd_{tag}.png")
+    # plot_noise_even_odd(noises, OUTPUT_DIR / f"noise_hist_even_odd_{tag}.png")
 
+    plt.show()
 
 if __name__ == "__main__":
     main()

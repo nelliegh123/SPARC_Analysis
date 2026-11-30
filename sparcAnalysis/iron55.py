@@ -14,15 +14,15 @@ from scipy.optimize import curve_fit
 from sparc_analyzer import SPARCAnalyser
 
 # DATA_FILE = Path("/home/teleuser/Stephan/sparc-analysis/data/sparc6/iron55/data_vcasb300_ireset10_vcasn300_ibias100_idb200_run_0.raw")
-# DATA_FILE = Path("/home/teleuser/Stephan/sparc-analysis/data/sparc7/iron55/data_vcasb360_ireset70_vcasn400_ibias700_idb300_run_0.raw")
-DATA_FILE = Path("/home/teleuser/Stephan/data/sparc13/iron55/data_vcasb300_ireset7_vcasn300_ibias100_idb200_run_1.raw")
+DATA_FILE = Path("/home/teleuser/Stephan/sparc-analysis/data/sparc7/iron55/data_vcasb360_ireset70_vcasn400_ibias700_idb300_run_0.raw")
+# DATA_FILE = Path("/home/teleuser/Stephan/data/sparc13/iron55/data_vcasb300_ireset7_vcasn300_ibias100_idb200_run_1.raw")
 # DATA_FILE = Path("/home/teleuser/Stephan/data/sparc13/iron55/data_vcasb250_ireset7_vcasn300_ibias100_idb200_run_0.raw")
 
-CHIP = 'Sparc 13'
-XRANGE = (0, 70)  
-TOT_BINS = np.linspace(0, 70, 100)  # [µs] The histogram bins that the Fe peak is fitted in
+CHIP = 'Sparc 7'
+XRANGE = (0, 14) #(0, 70)
+TOT_BINS = np.linspace(0, 14, 112) #np.linspace(0, 70, 100)  # [µs] The histogram bins that the Fe peak is fitted in
+LOWER_LIMIT = 4 #30#Set this as a value in the "valley" between the left noise peak, and the actual iron peak
 
-LOWER_LIMIT = 30#Set this as a value in the "valley" between the left noise peak, and the actual iron peak
 OVERLAY_PIXELS = {(3, 3): "#e0479e", (6, 6): "#ffc000"}  # (col, row): color (26, 26): "#2a9df4",
 
 
@@ -57,7 +57,7 @@ def fit_peak(tots, col, row):
     try:
         (amplitude, mean, sigma), _ = curve_fit(gaussian, centers[fit_range], counts[fit_range], p0=(counts[peak], centers[peak], 2))
     except RuntimeError:  # The fit did not converge
-        print(f"------------First (single) Gaussian fit did not converge: pixel ({col}, {row})---------")
+        # print(f"------------First (single) Gaussian fit did not converge: pixel ({col}, {row})---------")
         return np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan
     sigma = abs(sigma)
 
@@ -67,7 +67,7 @@ def fit_peak(tots, col, row):
     try:
         (amplitude, mean, sigma), _ = curve_fit(gaussian, single_centers, single_counts, p0=(amplitude, mean, sigma), bounds=([0, mean-sigma, 0], [np.inf, mean+sigma, 2*sigma]))
     except (RuntimeError, ValueError):
-        print(f"------------2 sigma (single) Gaussian fit did not converge: pixel ({col}, {row})---------")
+        # print(f"------------2 sigma (single) Gaussian fit did not converge: pixel ({col}, {row})---------")
         return np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, np.nan
 
 
@@ -77,7 +77,7 @@ def fit_peak(tots, col, row):
         (amplitude1, mean1, sigma1, amplitude2, mean2, sigma2), _ = curve_fit(double_gaussian, centers[double_range], counts[double_range],
         p0=(amplitude, mean, sigma, amplitude/7, 1.1*mean, sigma), bounds=([0, mean-sigma, 0, 0, mean, 0], [np.inf, mean+sigma, 2*sigma, np.inf, 1.3*mean, 2*sigma]), maxfev=10000)
     except (RuntimeError, ValueError) as error:
-        print(f"Double fit failed: pixel ({col}, {row}): {error}")
+        # print(f"Double fit failed: pixel ({col}, {row}): {error}")
         return np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, amplitude, mean, sigma
 
     #Step 4: fit double Gaussian again, not sure if this makes a difference?
@@ -85,7 +85,7 @@ def fit_peak(tots, col, row):
         (amplitude1, mean1, sigma1, amplitude2, mean2, sigma2), _ = curve_fit(double_gaussian, centers[double_range], counts[double_range],
         p0=(amplitude1, mean1, sigma1, amplitude2, mean2, sigma2), bounds=([0, mean1-sigma1, 0, 0, mean2-sigma2, 0], [np.inf, mean1+sigma1, 2*sigma1, np.inf, mean2+sigma2, 2*sigma2]), maxfev=10000)
     except (RuntimeError, ValueError) as error:
-        print(f"Double fit failed: pixel ({col}, {row}): {error}")
+        # print(f"Double fit failed: pixel ({col}, {row}): {error}")
         return np.nan, np.nan, np.nan, np.nan, np.nan, np.nan, amplitude, mean, sigma
 
 
